@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     # When unset, authentication is disabled (fine for a LAN demo).
     api_key: str | None = None
 
-    max_image_bytes: int = 300_000
+    max_image_bytes: int = 5 * 1024 * 1024
 
     # Fear and disgust are left out on purpose: public models are unreliable on them.
     commands: dict[str, str] = Field(
