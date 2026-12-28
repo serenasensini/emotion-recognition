@@ -6,10 +6,12 @@ import numpy as np
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
-from .core.classifier import Classifier, DeepFaceClassifier
+from .core.classifier import Classifier, DeepFaceClassifier, Prediction
 from .core.smoothing import EmotionSmoother
 from .schemas import AnalyzeResponse, CommandMap
 from .settings import Settings
+
+PERSON_PREFIX = "person:"
 
 
 def create_app(settings: Settings | None = None, classifier: Classifier | None = None) -> FastAPI:
@@ -18,12 +20,19 @@ def create_app(settings: Settings | None = None, classifier: Classifier | None =
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.classifier = classifier or DeepFaceClassifier(settings.detector_backend)
+        app.state.classifier = classifier or DeepFaceClassifier(
+            settings.detector_backend,
+            faces_dir=settings.faces_dir,
+            faces_excluded=settings.faces_excluded,
+            face_model=settings.face_model,
+        )
         yield
 
     app = FastAPI(title="Emotion recognition", lifespan=lifespan)
     app.state.classifier = classifier
     smoothers: dict[str, EmotionSmoother] = {}
+    # Shared with every smoother: grows with the labels of the people seen so far.
+    enabled = set(settings.commands)
     lock = threading.Lock()
 
     def require_api_key(x_api_key: str | None = Header(default=None)) -> None:
@@ -33,7 +42,7 @@ def create_app(settings: Settings | None = None, classifier: Classifier | None =
     def smoother_for(device_id: str) -> EmotionSmoother:
         if device_id not in smoothers:
             smoothers[device_id] = EmotionSmoother(
-                enabled=set(settings.commands),
+                enabled=enabled,
                 min_confidence=settings.min_confidence,
                 window=settings.window,
                 min_votes=settings.min_votes,
@@ -41,10 +50,21 @@ def create_app(settings: Settings | None = None, classifier: Classifier | None =
             )
         return smoothers[device_id]
 
+    def command_for(label: str | None) -> str | None:
+        if label is not None and label.startswith(PERSON_PREFIX):
+            return settings.person_command.format(name=label.removeprefix(PERSON_PREFIX))
+        return settings.commands.get(label)
+
     def analyze_frame(image: np.ndarray, device_id: str) -> AnalyzeResponse:
         prediction = app.state.classifier.classify(image)
         with lock:
-            result = smoother_for(device_id).update(prediction)
+            # A recognised person takes precedence over the emotion: it is smoothed as its own label.
+            if prediction is not None and prediction.identity:
+                label = PERSON_PREFIX + prediction.identity
+                enabled.add(label)
+                result = smoother_for(device_id).update(Prediction(label, 1.0))
+            else:
+                result = smoother_for(device_id).update(prediction)
 
         if prediction is None:
             return AnalyzeResponse(face=False)
@@ -52,7 +72,8 @@ def create_app(settings: Settings | None = None, classifier: Classifier | None =
             face=True,
             emotion=prediction.emotion,
             confidence=round(prediction.confidence, 3),
-            command=settings.commands.get(result.emotion) if result.emit else None,
+            person=prediction.identity,
+            command=command_for(result.emotion) if result.emit else None,
             stable=result.stable,
         )
 

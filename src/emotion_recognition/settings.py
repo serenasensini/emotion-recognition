@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -32,3 +34,11 @@ class Settings(BaseSettings):
     cooldown_seconds: float = 3.0
 
     detector_backend: str = "opencv"
+
+    # Known people: one sub-folder of photos per person, the folder name is the person.
+    # Set to an empty value to disable face recognition.
+    faces_dir: Path | None = Path("samples")
+    faces_excluded: set[str] = {"emotions"}
+    face_model: str = "Facenet"
+    # Sent instead of the emotion command when a known person is recognised.
+    person_command: str = "LED:{name}"

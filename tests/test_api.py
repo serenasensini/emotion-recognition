@@ -93,3 +93,19 @@ def test_excluded_emotions_never_produce_a_command(jpeg, emotion):
     for _ in range(4):
         body = client.post("/v1/analyze", content=jpeg).json()
     assert body["command"] is None and not body["stable"]
+
+
+def test_known_person_gets_their_own_command(jpeg):
+    client = make_client(Prediction("happy", 0.95, identity="Savino"))
+    client.post("/v1/analyze", content=jpeg)
+    body = client.post("/v1/analyze", content=jpeg).json()
+
+    assert body["person"] == "Savino"
+    assert body["emotion"] == "happy"
+    assert body["command"] == "LED:Savino"
+
+
+def test_person_command_template_is_configurable(jpeg):
+    client = make_client(Prediction("sad", 0.9, identity="Savino"), person_command="HELLO:{name}")
+    client.post("/v1/analyze", content=jpeg)
+    assert client.post("/v1/analyze", content=jpeg).json()["command"] == "HELLO:Savino"
